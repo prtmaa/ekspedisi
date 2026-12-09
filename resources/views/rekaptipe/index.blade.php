@@ -71,28 +71,33 @@
                             <div class="card-header">
                                 <h3 class="card-title">Pendapatan Setelah Pajak</h3>
                             </div>
-                            <div class="card-body table-responsive p-0">
-                                <table class="table table-bordered mb-0">
-                                    <tbody>
+                            <div class="card-body table-responsive">
+                                <table class="table table-striped table-bordered mb-0" id="table-pajak">
+                                    <thead>
                                         <tr>
-                                            <td>DPP <small class="text-muted">(Total Sewa ÷ 1,11)</small></td>
-                                            <td class="text-right text-end" id="est-dpp"></td>
+                                            <th style="width: 20px;">No</th>
+                                            <th>Tipe Ekspedisi</th>
+                                            <th class="text-end text-right">DPP <small class="text-muted">(Sewa ÷
+                                                    1,11)</small></th>
+                                            <th class="text-end text-right">PPN <small class="text-muted">(DPP ×
+                                                    11%)</small></th>
+                                            <th class="text-end text-right">PPH <small class="text-muted">(DPP × 2%)</small>
+                                            </th>
+                                            <th class="text-end text-right">Pendapatan Bersih
+                                                <small class="text-muted">(Sewa − PPN − PPH − Pengeluaran)</small>
+                                            </th>
                                         </tr>
+                                    </thead>
+                                    <tbody></tbody>
+                                    <tfoot>
                                         <tr>
-                                            <td>PPN <small class="text-muted">(DPP × 11%)</small></td>
-                                            <td class="text-right text-end" id="est-ppn"></td>
+                                            <th colspan="2" class="text-end">Total:</th>
+                                            <th class="text-end text-right" id="pajak-total-dpp"></th>
+                                            <th class="text-end text-right" id="pajak-total-ppn"></th>
+                                            <th class="text-end text-right" id="pajak-total-pph"></th>
+                                            <th class="text-end text-right" id="pajak-total-bersih"></th>
                                         </tr>
-                                        <tr>
-                                            <td>PPH <small class="text-muted">(DPP × 2%)</small></td>
-                                            <td class="text-right text-end" id="est-pph"></td>
-                                        </tr>
-                                        <tr class="font-weight-bold fw-bold">
-                                            <td>Total Pendapatan Bersih
-                                                <small class="text-muted">(Total Sewa − PPN − PPH − Pengeluaran)</small>
-                                            </td>
-                                            <td class="text-right text-end" id="est-bersih"></td>
-                                        </tr>
-                                    </tbody>
+                                    </tfoot>
                                 </table>
                             </div>
                         </div>
@@ -133,6 +138,58 @@
             });
         }
 
+        // Sama dengan round($x, 2) di PHP (half away from zero)
+        function round2(n) {
+            n = Number(n) || 0;
+            const sign = n < 0 ? -1 : 1;
+            return sign * Math.round((Math.abs(n) + Number.EPSILON) * 100) / 100;
+        }
+
+        function renderPajak(data) {
+            let html = '';
+            let totalDpp = 0,
+                totalPpn = 0,
+                totalPph = 0,
+                totalBersih = 0;
+
+            data.forEach(function(item, i) {
+                const sewa = parseFloat(item.sewa || 0);
+                const pengeluaran = parseFloat(item.pengeluaran || 0);
+
+                // Pajak per ekspedisi, dibulatkan 2 desimal (sama dengan export)
+                const dpp = round2(sewa / 1.11);
+                const ppn = round2(dpp * 0.11);
+                const pph = round2(dpp * 0.02);
+                const bersih = round2(sewa - ppn - pph - pengeluaran);
+
+                totalDpp += dpp;
+                totalPpn += ppn;
+                totalPph += pph;
+                totalBersih += bersih;
+
+                html += `<tr>
+                    <td>${i + 1}</td>
+                    <td>${$('<div>').text(item.tipe).html()}</td>
+                    <td class="text-end text-right">${formatRupiahDesimal(dpp)}</td>
+                    <td class="text-end text-right">${formatRupiahDesimal(ppn)}</td>
+                    <td class="text-end text-right">${formatRupiahDesimal(pph)}</td>
+                    <td class="text-end text-right ${bersih < 0 ? 'text-danger' : ''}">${formatRupiahDesimal(bersih)}</td>
+                </tr>`;
+            });
+
+            if (!data.length) {
+                html = '<tr><td colspan="6" class="text-center">Tidak ada data</td></tr>';
+            }
+
+            $('#table-pajak tbody').html(html);
+            $('#pajak-total-dpp').text(formatRupiahDesimal(totalDpp));
+            $('#pajak-total-ppn').text(formatRupiahDesimal(totalPpn));
+            $('#pajak-total-pph').text(formatRupiahDesimal(totalPph));
+            $('#pajak-total-bersih')
+                .text(formatRupiahDesimal(totalBersih))
+                .toggleClass('text-danger', totalBersih < 0);
+        }
+
         $(function() {
             tablebulan = $('.tablebulan').DataTable({
                 processing: true,
@@ -165,6 +222,7 @@
                     },
                     dataSrc: function(json) {
                         renderChart(json.data); // update chart setelah data diterima
+                        renderPajak(json.data);
                         return json.data;
                     }
                 },

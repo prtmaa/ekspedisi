@@ -6,10 +6,6 @@ use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use PhpOffice\PhpSpreadsheet\IOFactory;
-use Yajra\DataTables\Facades\DataTables;
-use Maatwebsite\Excel\Facades\Excel;
-use PhpOffice\PhpSpreadsheet\Spreadsheet;
-use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 
 class RekaptipeController extends Controller
 {
@@ -169,73 +165,80 @@ class RekaptipeController extends Controller
         $spreadsheet = IOFactory::load($templatePath);
         $sheet = $spreadsheet->getActiveSheet();
 
-        // Start row template
+            // Data mulai baris 12 (baris 12-25, border sudah ada di template)
         $row = 12;
-        $no = 1;
+        $no  = 1;
 
-        $totalSewa = 0;
-        $totalPengeluaran = 0;
-        $totalPendapatan = 0;
+        $totalSewa             = 0;
+        $totalPengeluaran      = 0;
+        $totalPendapatan       = 0;
+        $totalDpp              = 0;
+        $totalPpn              = 0;
+        $totalPph              = 0;
+        $totalPendapatanBersih = 0;
+
+        $formatRp = '"Rp." #,##0.00';
 
         foreach ($data as $item) {
+            $sewa        = (float) $item->sewa;
+            $pengeluaran = (float) $item->pengeluaran;
+            $pendapatan  = (float) $item->pendapatan;
+
+            // Pajak per ekspedisi (sewa sudah termasuk PPN)
+            $dpp = round($sewa / 1.11, 2);
+            $ppn = round($dpp * 0.11, 2);
+            $pph = round($dpp * 0.02, 2);
+            $bersih = $sewa - $ppn - $pph - $pengeluaran;
+
             $sheet->setCellValue("A{$row}", $no++);
             $sheet->setCellValue("B{$row}", $item->tipe);
+            $sheet->setCellValue("C{$row}", $sewa);
+            $sheet->setCellValue("D{$row}", $pengeluaran);
+            $sheet->setCellValue("E{$row}", $pendapatan);
+            $sheet->setCellValue("F{$row}", $dpp);
+            $sheet->setCellValue("G{$row}", $ppn);
+            $sheet->setCellValue("H{$row}", $pph);
+            $sheet->setCellValue("I{$row}", $bersih);
 
-            $sheet->setCellValue("C{$row}", (float)$item->sewa);
-            $sheet->getStyle("C{$row}")->getNumberFormat()->setFormatCode('"Rp." #,##0');
+            $sheet->getStyle("C{$row}:I{$row}")->getNumberFormat()->setFormatCode($formatRp);
+            $sheet->getStyle("C{$row}:I{$row}")->getAlignment()->setHorizontal('right');
 
-            $sheet->setCellValue("D{$row}", (float)$item->pengeluaran);
-            $sheet->getStyle("D{$row}")->getNumberFormat()->setFormatCode('"Rp." #,##0');
+            if ($bersih < 0) {
+                $sheet->getStyle("I{$row}")->getFont()->getColor()->setRGB('FF0000');
+            }
 
-            $sheet->setCellValue("E{$row}", (float)$item->pendapatan);
-            $sheet->getStyle("E{$row}")->getNumberFormat()->setFormatCode('"Rp." #,##0');
-
-            $totalSewa        += (float)$item->sewa;
-            $totalPengeluaran += (float)$item->pengeluaran;
-            $totalPendapatan  += (float)$item->pendapatan;
+            $totalSewa             += $sewa;
+            $totalPengeluaran      += $pengeluaran;
+            $totalPendapatan       += $pendapatan;
+            $totalDpp              += $dpp;
+            $totalPpn              += $ppn;
+            $totalPph              += $pph;
+            $totalPendapatanBersih += $bersih;
 
             $row++;
         }
 
-        // === TOTAL KESELURUHAN (baris 27, label sudah ada di template A27) ===
-        $sheet->setCellValue("C27", $totalSewa);
-        $sheet->setCellValue("D27", $totalPengeluaran);
-        $sheet->setCellValue("E27", $totalPendapatan);
+        // Total (baris 27, sel merge C27:C28 dst, tulis di sel atasnya)
+        $sheet->setCellValue('C27', $totalSewa);
+        $sheet->setCellValue('D27', $totalPengeluaran);
+        $sheet->setCellValue('E27', $totalPendapatan);
+        $sheet->setCellValue('F27', $totalDpp);
+        $sheet->setCellValue('G27', $totalPpn);
+        $sheet->setCellValue('H27', $totalPph);
+        $sheet->setCellValue('I27', $totalPendapatanBersih);
 
-        foreach (['C27', 'D27', 'E27'] as $cell) {
-            $sheet->getStyle($cell)->getNumberFormat()->setFormatCode('"Rp." #,##0.00');
-            $sheet->getStyle($cell)->getFont()->setBold(true);
+        $sheet->getStyle('C27:I27')->getNumberFormat()->setFormatCode($formatRp);
+        $sheet->getStyle('C27:I27')->getFont()->setBold(true);
+        $sheet->getStyle('C27:I27')->getAlignment()
+            ->setVertical('center');
+
+        if ($totalPendapatanBersih < 0) {
+            $sheet->getStyle('I27')->getFont()->getColor()->setRGB('FF0000');
         }
 
-        // === ESTIMASI PENDAPATAN SETELAH PAJAK (baris 32-35, di dalam kotak template) ===
-        // Total pendapatan = sewa + tambah titik = $totalSewa
-        $dpp = $totalSewa / 1.11;
-        $ppn = $dpp * 0.11;
-        $pph = $dpp * 0.02;
-        $pendapatanBersih = $totalSewa - $ppn - $pph - $totalPengeluaran;
-
-        $rows = [
-            32 => ['DPP',                     $dpp],
-            33 => ['PPN (11%)',               $ppn],
-            34 => ['PPH (2%)',                $pph],
-            35 => ['Total Pendapatan Bersih', $pendapatanBersih],
-        ];
-
-        foreach ($rows as $r => [$label, $nilai]) {
-            $sheet->setCellValue("B{$r}", $label);
-            $sheet->setCellValue("C{$r}", $nilai);
-            $sheet->getStyle("C{$r}")->getNumberFormat()->setFormatCode('"Rp." #,##0.00');
-        }
-
-        // Baris hasil akhir dibuat bold, merah kalau minus
-        $sheet->getStyle('B35:C35')->getFont()->setBold(true);
-        if ($pendapatanBersih < 0) {
-            $sheet->getStyle('C35')->getFont()->getColor()->setRGB('FF0000');
-        }
-        
-        // Judul Periode
+        // Judul periode (A8 sudah merge A8:I8 di template)
         $sheet->setCellValue(
-            "A8",
+            'A8',
             "Rekap Pengeluaran Biaya Ekspedisi Per Tipe Periode: {$startDate} s/d {$endDate}"
         );
 
